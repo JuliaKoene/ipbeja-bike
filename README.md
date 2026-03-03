@@ -13,9 +13,13 @@ O IPBeja BikeControl é uma aplicação web para gestão interna das bicicletas 
 <h2> Funcionalidades </h2>
 
 *Login com credenciais institucionais
+
 *Lista de alunos com bicicletas atribuídas (ordenada alfabeticamente)
+
 *Alertas automáticos por velocidade excessiva ou inatividade prolongada
+
 *Perfil detalhado de cada aluno com histórico de leituras GPS
+
 *Sistema de avisos por email (2 avisos + pedido de devolução)
 
 
