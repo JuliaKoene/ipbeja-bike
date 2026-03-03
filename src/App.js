@@ -1,4 +1,4 @@
-import { useState, useMemo } from "react";
+import { useState, useMemo, useEffect, useRef } from "react";
 
 const USERS_INIT = [
   {
@@ -67,6 +67,11 @@ function lastUsed(hist) {
   return [...hist].sort((a, b) => new Date(b.timestamp) - new Date(a.timestamp))[0].timestamp;
 }
 
+function lastLocation(hist) {
+  if (!hist.length) return null;
+  return [...hist].sort((a, b) => new Date(b.timestamp) - new Date(a.timestamp))[0];
+}
+
 function formatDate(str) {
   if (!str) return "—";
   return new Date(str).toLocaleDateString("pt-PT");
@@ -112,6 +117,159 @@ function buildEmailBody(user) {
   }
 
   return `Caro(a) ${user.nome},\n\nEstamos a contactá-lo(a) pela ${ordinal} vez pois ${motivo}\n\nAs bicicletas são uma cortesia do instituto e pedimos responsabilidade ao utilizá-las.\n\nAtenciosamente,\nBike IPBeja\nbikeipbeja@ipbeja.pt`;
+}
+
+// ── Bike Map Component ──────────────────────────────────────────────────────
+function BikeMap({ historico }) {
+  const mapContainerRef = useRef(null);
+  const mapRef = useRef(null);
+  const markerRef = useRef(null);
+  const [lastPos, setLastPos] = useState(() => lastLocation(historico));
+  const [loading, setLoading] = useState(false);
+  const [leafletReady, setLeafletReady] = useState(false);
+
+  // Load Leaflet CSS + JS dynamically
+  useEffect(() => {
+    if (window.L) { setLeafletReady(true); return; }
+
+    const link = document.createElement("link");
+    link.rel = "stylesheet";
+    link.href = "https://unpkg.com/leaflet@1.9.4/dist/leaflet.css";
+    document.head.appendChild(link);
+
+    const script = document.createElement("script");
+    script.src = "https://unpkg.com/leaflet@1.9.4/dist/leaflet.js";
+    script.onload = () => setLeafletReady(true);
+    document.head.appendChild(script);
+  }, []);
+
+  // Init map once Leaflet is ready and container is mounted
+  useEffect(() => {
+    if (!leafletReady || !mapContainerRef.current || mapRef.current) return;
+    const L = window.L;
+
+    mapRef.current = L.map(mapContainerRef.current, { zoomControl: true, scrollWheelZoom: true });
+
+    L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
+      attribution: "© OpenStreetMap",
+      maxZoom: 19,
+    }).addTo(mapRef.current);
+
+    if (lastPos) {
+      const icon = L.divIcon({
+        html: `<div style="background:#1a4731;width:28px;height:28px;border-radius:50% 50% 50% 0;transform:rotate(-45deg);border:3px solid #fff;box-shadow:0 2px 8px rgba(0,0,0,0.4);display:flex;align-items:center;justify-content:center;">
+                 <span style="transform:rotate(45deg);font-size:13px;">🚲</span>
+               </div>`,
+        iconSize: [28, 28],
+        iconAnchor: [14, 28],
+        className: "",
+      });
+
+      markerRef.current = L.marker([lastPos.latitude, lastPos.longitude], { icon })
+        .addTo(mapRef.current)
+        .bindPopup(`<b>Última localização</b><br>${new Date(lastPos.timestamp).toLocaleString("pt-PT")}<br>Velocidade: ${lastPos.velocidade} km/h`);
+
+      mapRef.current.setView([lastPos.latitude, lastPos.longitude], 16);
+    } else {
+      mapRef.current.setView([38.0155, -7.8640], 14);
+    }
+  }, [leafletReady]);
+
+  // Update marker when lastPos changes
+  useEffect(() => {
+    if (!mapRef.current || !lastPos || !window.L) return;
+    const L = window.L;
+
+    const icon = L.divIcon({
+      html: `<div style="background:#1a4731;width:28px;height:28px;border-radius:50% 50% 50% 0;transform:rotate(-45deg);border:3px solid #fff;box-shadow:0 2px 8px rgba(0,0,0,0.4);">
+               <span style="position:absolute;top:50%;left:50%;transform:translate(-50%,-50%) rotate(45deg);font-size:13px;">🚲</span>
+             </div>`,
+      iconSize: [28, 28],
+      iconAnchor: [14, 28],
+      className: "",
+    });
+
+    if (markerRef.current) {
+      markerRef.current.setLatLng([lastPos.latitude, lastPos.longitude]);
+      markerRef.current.setIcon(icon);
+      markerRef.current.setPopupContent(`<b>Última localização</b><br>${new Date(lastPos.timestamp).toLocaleString("pt-PT")}<br>Velocidade: ${lastPos.velocidade} km/h`);
+    } else {
+      markerRef.current = L.marker([lastPos.latitude, lastPos.longitude], { icon })
+        .addTo(mapRef.current)
+        .bindPopup(`<b>Última localização</b><br>${new Date(lastPos.timestamp).toLocaleString("pt-PT")}<br>Velocidade: ${lastPos.velocidade} km/h`);
+    }
+
+    mapRef.current.flyTo([lastPos.latitude, lastPos.longitude], 16, { duration: 1 });
+  }, [lastPos]);
+
+  function handleRefresh() {
+    setLoading(true);
+    // Simulates fetching fresh data — in production, replace with your API call.
+    // e.g.: const fresh = await fetch(`/api/bike/${bikeId}/latest`).then(r => r.json());
+    setTimeout(() => {
+      const fresh = lastLocation(historico);
+      setLastPos(fresh);
+      setLoading(false);
+    }, 800);
+  }
+
+  return (
+    <div style={{ marginBottom: 20 }}>
+      {/* Section header */}
+      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 10 }}>
+        <h3 style={{ margin: 0, fontSize: 15, color: "#1a4731" }}>📍 Localização Atual</h3>
+        <button
+          onClick={handleRefresh}
+          disabled={loading}
+          style={{
+            display: "flex", alignItems: "center", gap: 6,
+            background: loading ? "#e5e7eb" : "#1a4731",
+            color: loading ? "#9ca3af" : "#fff",
+            border: "none", borderRadius: 8,
+            padding: "7px 14px", fontSize: 13,
+            fontWeight: 600, cursor: loading ? "not-allowed" : "pointer",
+            transition: "background 0.2s",
+          }}
+        >
+          <span style={{ display: "inline-block", animation: loading ? "spin 1s linear infinite" : "none", fontSize: 14 }}>
+            🔄
+          </span>
+          {loading ? "A atualizar..." : "Recarregar"}
+        </button>
+      </div>
+
+      {/* Info bar */}
+      {lastPos && (
+        <div style={{
+          background: "#f0fdf4", border: "1px solid #bbf7d0", borderRadius: 8,
+          padding: "8px 12px", marginBottom: 8, fontSize: 12, color: "#166534",
+          display: "flex", gap: 16, flexWrap: "wrap",
+        }}>
+          <span>📅 {new Date(lastPos.timestamp).toLocaleString("pt-PT")}</span>
+          <span>⚡ {lastPos.velocidade} km/h</span>
+          <span>🌐 {lastPos.latitude.toFixed(4)}, {lastPos.longitude.toFixed(4)}</span>
+        </div>
+      )}
+
+      {/* Map container */}
+      <div style={{ borderRadius: 10, overflow: "hidden", border: "1px solid #e5e7eb", height: 240, position: "relative" }}>
+        {!leafletReady && (
+          <div style={{
+            position: "absolute", inset: 0, background: "#f9fafb",
+            display: "flex", alignItems: "center", justifyContent: "center",
+            color: "#6b7280", fontSize: 14, zIndex: 10,
+          }}>
+            A carregar mapa...
+          </div>
+        )}
+        <div ref={mapContainerRef} style={{ width: "100%", height: "100%" }} />
+      </div>
+
+      <style>{`
+        @keyframes spin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
+      `}</style>
+    </div>
+  );
 }
 
 // ── Email Preview Modal ─────────────────────────────────────────────────────
@@ -190,6 +348,9 @@ function StudentModal({ user, onClose, onWarnClick }) {
             ))}
           </div>
 
+          {/* ── MAP SECTION (new) ── */}
+          <BikeMap historico={hist} />
+
           <h3 style={{ margin:"0 0 12px", fontSize:15, color:"#1a4731" }}>📊 Histórico</h3>
           <div style={{ display:"grid", gridTemplateColumns:"1fr 1fr 1fr", gap:10, marginBottom:20 }}>
             {[
@@ -242,6 +403,109 @@ function StudentModal({ user, onClose, onWarnClick }) {
   );
 }
 
+// ── Add User Modal ──────────────────────────────────────────────────────────
+function AddUserModal({ onClose, onAdd }) {
+  const today = new Date().toISOString().split("T")[0];
+  const [form, setForm] = useState({ nome: "", matricula: "", bikeId: "", email: "" });
+  const [errors, setErrors] = useState({});
+
+  function set(field, val) {
+    setForm(f => ({ ...f, [field]: val }));
+    setErrors(e => ({ ...e, [field]: "" }));
+  }
+
+  function validate() {
+    const e = {};
+    if (!form.nome.trim()) e.nome = "Nome obrigatório.";
+    if (!form.matricula.trim()) e.matricula = "Matrícula obrigatória.";
+    if (!form.bikeId.trim()) e.bikeId = "ID da bicicleta obrigatório.";
+    if (!form.email.trim()) e.email = "Email obrigatório.";
+    else if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(form.email)) e.email = "Email inválido.";
+    return e;
+  }
+
+  function handleAdd() {
+    const e = validate();
+    if (Object.keys(e).length) { setErrors(e); return; }
+    onAdd({
+      id: "u" + Date.now(),
+      nome: form.nome.trim(),
+      matricula: form.matricula.trim(),
+      bikeId: form.bikeId.trim(),
+      email: form.email.trim(),
+      dataInicio: today,
+      avisos: 0,
+      historico: [],
+    });
+  }
+
+  const fields = [
+    { key: "nome",      label: "Nome completo",   icon: "👤", placeholder: "Ex: Ana Silva" },
+    { key: "matricula", label: "Matrícula",        icon: "🎓", placeholder: "Ex: 27830" },
+    { key: "bikeId",    label: "ID da Bicicleta",  icon: "🚲", placeholder: "Ex: 998877" },
+    { key: "email",     label: "Email institucional", icon: "📧", placeholder: "Ex: 27830@alunos.ipbeja.pt" },
+  ];
+
+  return (
+    <div onClick={onClose} style={{ position:"fixed", inset:0, background:"rgba(0,0,0,0.55)", display:"flex", alignItems:"center", justifyContent:"center", zIndex:100, padding:16 }}>
+      <div onClick={e => e.stopPropagation()} style={{ background:"#fff", borderRadius:16, width:"100%", maxWidth:460, boxShadow:"0 20px 60px rgba(0,0,0,0.3)" }}>
+        {/* Header */}
+        <div style={{ background:"linear-gradient(135deg,#1a4731,#2d7a4f)", padding:"22px 24px", borderRadius:"16px 16px 0 0", color:"#fff", display:"flex", justifyContent:"space-between", alignItems:"center" }}>
+          <div>
+            <h2 style={{ margin:0, fontSize:18, fontWeight:700 }}>➕ Novo Utilizador</h2>
+            <p style={{ margin:"4px 0 0", fontSize:13, opacity:0.8 }}>Data de início: {new Date().toLocaleDateString("pt-PT")}</p>
+          </div>
+          <button onClick={onClose} style={{ background:"rgba(255,255,255,0.2)", border:"none", color:"#fff", borderRadius:8, padding:"6px 12px", cursor:"pointer", fontSize:18 }}>✕</button>
+        </div>
+
+        {/* Form */}
+        <div style={{ padding:24, display:"flex", flexDirection:"column", gap:14 }}>
+          {fields.map(f => (
+            <div key={f.key}>
+              <label style={{ display:"block", fontSize:13, color:"#374151", marginBottom:5, fontWeight:600 }}>
+                {f.icon} {f.label}
+              </label>
+              <input
+                value={form[f.key]}
+                onChange={e => set(f.key, e.target.value)}
+                placeholder={f.placeholder}
+                style={{
+                  width:"100%", padding:"10px 12px", boxSizing:"border-box",
+                  border:`1px solid ${errors[f.key] ? "#dc2626" : "#d1d5db"}`,
+                  borderRadius:8, fontSize:14,
+                  outline: errors[f.key] ? "2px solid #fecaca" : "none",
+                  transition:"border 0.15s",
+                }}
+              />
+              {errors[f.key] && <p style={{ margin:"4px 0 0", fontSize:12, color:"#dc2626" }}>{errors[f.key]}</p>}
+            </div>
+          ))}
+
+          {/* Date de início (read-only) */}
+          <div>
+            <label style={{ display:"block", fontSize:13, color:"#374151", marginBottom:5, fontWeight:600 }}>📅 Data de Início</label>
+            <input
+              value={new Date().toLocaleDateString("pt-PT")}
+              readOnly
+              style={{ width:"100%", padding:"10px 12px", boxSizing:"border-box", border:"1px solid #d1d5db", borderRadius:8, fontSize:14, background:"#f9fafb", color:"#6b7280" }}
+            />
+          </div>
+
+          {/* Buttons */}
+          <div style={{ display:"flex", gap:10, marginTop:4 }}>
+            <button onClick={onClose} style={{ flex:1, background:"#f3f4f6", color:"#374151", border:"none", borderRadius:8, padding:12, fontSize:14, cursor:"pointer", fontWeight:500 }}>
+              Cancelar
+            </button>
+            <button onClick={handleAdd} style={{ flex:2, background:"#1a4731", color:"#fff", border:"none", borderRadius:8, padding:12, fontSize:14, cursor:"pointer", fontWeight:700 }}>
+              ✅ Adicionar Utilizador
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 // ── Login ───────────────────────────────────────────────────────────────────
 function Login({ onLogin }) {
   const [email, setEmail] = useState("");
@@ -249,7 +513,7 @@ function Login({ onLogin }) {
   const [err, setErr] = useState("");
 
   function handle() {
-    if (email === "bikeipbeja@ipbeja.pt" && pass === "bike123") onLogin();
+    if (email === "123" && pass === "123") onLogin();
     else setErr("Email ou senha incorretos.");
   }
 
@@ -288,6 +552,14 @@ export default function App() {
   const [selected, setSelected] = useState(null);
   const [emailPreview, setEmailPreview] = useState(null);
   const [toast, setToast] = useState(null);
+  const [showAddUser, setShowAddUser] = useState(false);
+
+  function handleAddUser(newUser) {
+    setUsers(prev => [...prev, newUser]);
+    setShowAddUser(false);
+    setToast(`Utilizador ${newUser.nome} adicionado com sucesso!`);
+    setTimeout(() => setToast(null), 3500);
+  }
 
   const sorted = useMemo(() => [...users].sort((a, b) => a.nome.localeCompare(b.nome)), [users]);
 
@@ -346,8 +618,11 @@ export default function App() {
 
         {/* Table */}
         <div style={{ background:"#fff", borderRadius:12, boxShadow:"0 1px 4px rgba(0,0,0,0.06)", overflow:"hidden" }}>
-          <div style={{ padding:"18px 24px", borderBottom:"1px solid #e5e7eb" }}>
+          <div style={{ padding:"18px 24px", borderBottom:"1px solid #e5e7eb", display:"flex", alignItems:"center", justifyContent:"space-between" }}>
             <h2 style={{ margin:0, fontSize:17, color:"#1a4731" }}>Alunos com Bicicleta</h2>
+            <button onClick={() => setShowAddUser(true)} style={{ background:"#1a4731", color:"#fff", border:"none", borderRadius:8, padding:"8px 16px", fontSize:13, fontWeight:600, cursor:"pointer" }}>
+              ➕ Adicionar Utilizador
+            </button>
           </div>
           <table style={{ width:"100%", borderCollapse:"collapse" }}>
             <thead>
@@ -387,6 +662,10 @@ export default function App() {
           </table>
         </div>
       </div>
+
+      {showAddUser && (
+        <AddUserModal onClose={() => setShowAddUser(false)} onAdd={handleAddUser} />
+      )}
 
       {selectedUser && !emailPreview && (
         <StudentModal
